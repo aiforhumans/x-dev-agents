@@ -4,6 +4,9 @@ on:
   push:
     branches:
       - agent/yandex-apk-builder
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
 
 jobs:
