@@ -1,26 +1,74 @@
-name: CI
+name: Yandex APK Builder
 
 on:
   push:
     branches:
-      - main
-  pull_request:
+      - agent/yandex-apk-builder
+  workflow_dispatch:
 
 jobs:
-  test:
+  build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
     steps:
-      - name: Checkout
+      - name: Checkout builder branch
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - name: Download Yandex project ZIP
+        run: |
+          curl -L --fail --retry 3 \
+            https://raw.githubusercontent.com/aiforhumans/YandexQueryBuilder/main/YandexQueryBuilder-v1.2.1-ci-fix.zip \
+            -o /tmp/yandex.zip
+          rm -rf /tmp/yandex-src
+          mkdir -p /tmp/yandex-src
+          unzip -q /tmp/yandex.zip -d /tmp/yandex-src
+          test -f /tmp/yandex-src/yandex-query-builder-android/settings.gradle.kts
+          echo "PROJECT_DIR=/tmp/yandex-src/yandex-query-builder-android" >> "$GITHUB_ENV"
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
         with:
-          node-version: 20
-          cache: npm
+          distribution: temurin
+          java-version: '17'
 
-      - name: Install dependencies
-        run: npm ci
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
 
-      - name: Run tests
-        run: npm test
+      - name: Install Android SDK 36
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Setup Gradle 9.5.0
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '9.5.0'
+
+      - name: Run query tests
+        run: |
+          cd "$PROJECT_DIR"
+          node tests.js
+
+      - name: Build APK
+        run: |
+          cd "$PROJECT_DIR"
+          gradle --no-daemon --stacktrace :app:assembleDebug
+
+      - name: Verify APK
+        run: |
+          APK="$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
+          test -f "$APK"
+          "$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner" verify --verbose "$APK"
+          cp "$APK" "$GITHUB_WORKSPACE/YandexQueryBuilder-v1.2.1-debug.apk"
+          sha256sum "$GITHUB_WORKSPACE/YandexQueryBuilder-v1.2.1-debug.apk" > "$GITHUB_WORKSPACE/YandexQueryBuilder-v1.2.1-debug.apk.sha256"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: YandexQueryBuilder-v1.2.1-debug
+          path: |
+            YandexQueryBuilder-v1.2.1-debug.apk
+            YandexQueryBuilder-v1.2.1-debug.apk.sha256
+          if-no-files-found: error
